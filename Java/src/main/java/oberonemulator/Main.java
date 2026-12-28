@@ -136,7 +136,7 @@ public class Main {
 		int minimumSpan = 128, serialIndex = 0;
 		int screenWidth = -1, screenHeight = -1;
 		boolean headless = false, decodePNG = false, usePNG = false, noPadding = false, fastMode = false, jit = false;
-		String diskImage = null, romImage = null, pngTarget = null, network = null;
+		String diskImage = null, romImage = null, pngTarget = null, network = null, profileJsonPath = null;
 		String[] serialPorts = new String[2];
 
 		for (int i = 0; i < args.length; i++) {
@@ -282,6 +282,9 @@ public class Main {
 					case "--jit":
 						jit = true;
 						break;
+					case "--profile-json":
+						profileJsonPath = args[++i];
+						break;
 					default:
 						usage();
 						return;
@@ -400,6 +403,25 @@ public class Main {
 		EmulatorFrame emuFrame = null;
 		CPU cpu = null;
 		cpu = jit ? new JitCPU(mem, largeAddressSpace) : new CPU(mem, largeAddressSpace);
+		if (profileJsonPath != null) {
+			if (jit) {
+				System.err.println("WARNING: --profile-json counts instructions in interpreted CPU mode (ignoring --jit).");
+				cpu = new CPU(mem, largeAddressSpace);
+			}
+			final CPU profiledCpu = cpu;
+			final File profileOut = new File(profileJsonPath);
+			profiledCpu.enableProfiling(true);
+			Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+				@Override
+				public void run() {
+					try {
+						profiledCpu.dumpProfileJson(profileOut);
+					} catch (Exception ex) {
+						ex.printStackTrace();
+					}
+				}
+			}));
+		}
 		if (!headless) {
 			emuFrame = new EmulatorFrame(cpu, mem, keyboard, mmio, img, imgmem, largeAddressSpace);
 		}
@@ -436,6 +458,7 @@ public class Main {
 		System.out.println("                           -N|--network <net>");
 		System.out.println("                           -f|--fast-mode");
 		System.out.println("                           -j|--jit");
+		System.out.println("                           --profile-json <path>");
 		System.out.println("           Serial options: -P|-l|--pc-link");
 		System.out.println("                           --command-line");
 		System.out.println("                           -c|--serial|--connect <host>:<port>");

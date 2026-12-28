@@ -1,10 +1,19 @@
 package oberonemulator;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+
 public class CPU extends Thread {
 
 	public static boolean nativeFloatingPoint = false;
 
 	private boolean running = true;
+	private volatile boolean profilingEnabled = false;
+	private long cycTotal, cycAlu, cycMul, cycLdSt, cycBranch, cycOther;
+	private long instCount, aluOps, mulOps, ldstOps, branchOps, branchTaken, branchNotTaken, otherOps;
 	protected Memory mem;
 
 	protected int regPC;
@@ -92,6 +101,48 @@ public class CPU extends Thread {
 		}
 	}
 
+	public synchronized void enableProfiling(boolean enable) {
+		this.profilingEnabled = enable;
+	}
+
+	public synchronized void resetProfile() {
+		cycTotal = 0; cycAlu = 0; cycMul = 0; cycLdSt = 0; cycBranch = 0; cycOther = 0;
+		instCount = 0; aluOps = 0; mulOps = 0; ldstOps = 0; branchOps = 0;
+		branchTaken = 0; branchNotTaken = 0; otherOps = 0;
+	}
+
+	public synchronized String getProfileJson() {
+		return "{\n"
+				+ "  \"cyc_total\": " + cycTotal + ",\n"
+				+ "  \"cyc_alu\": " + cycAlu + ",\n"
+				+ "  \"cyc_mul\": " + cycMul + ",\n"
+				+ "  \"cyc_ldst\": " + cycLdSt + ",\n"
+				+ "  \"cyc_branch\": " + cycBranch + ",\n"
+				+ "  \"cyc_other\": " + cycOther + ",\n"
+				+ "  \"inst_count\": " + instCount + ",\n"
+				+ "  \"alu_ops\": " + aluOps + ",\n"
+				+ "  \"mul_ops\": " + mulOps + ",\n"
+				+ "  \"ldst_ops\": " + ldstOps + ",\n"
+				+ "  \"branch_ops\": " + branchOps + ",\n"
+				+ "  \"branch_taken\": " + branchTaken + ",\n"
+				+ "  \"branch_not_taken\": " + branchNotTaken + ",\n"
+				+ "  \"other_ops\": " + otherOps + "\n"
+				+ "}\n";
+	}
+
+	public synchronized void dumpProfileJson(File outFile) throws IOException {
+		File parent = outFile.getParentFile();
+		if (parent != null && !parent.exists()) {
+			parent.mkdirs();
+		}
+		Writer w = new OutputStreamWriter(new FileOutputStream(outFile), "UTF-8");
+		try {
+			w.write(getProfileJson());
+		} finally {
+			w.close();
+		}
+	}
+
 	public synchronized void singleStep() {
 		handleIRQ();
 
@@ -118,6 +169,7 @@ public class CPU extends Thread {
 
 			switch (INS.values()[op]) {
 			case MOV: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				if ((ir & ubit) == 0) {
 					a_val = c_val;
 				} else if ((ir & qbit) != 0) {
@@ -134,34 +186,42 @@ public class CPU extends Thread {
 				break;
 			}
 			case LSL: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = b_val << (c_val & 31);
 				break;
 			}
 			case ASR: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = (b_val) >> (c_val & 31);
 				break;
 			}
 			case ROR: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = (b_val >>> (c_val & 31)) | (b_val << (-c_val & 31));
 				break;
 			}
 			case AND: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = b_val & c_val;
 				break;
 			}
 			case ANN: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = b_val & ~c_val;
 				break;
 			}
 			case IOR: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = b_val | c_val;
 				break;
 			}
 			case XOR: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = b_val ^ c_val;
 				break;
 			}
 			case ADD: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = b_val + c_val;
 				if ((ir & ubit) != 0 && flagC) {
 					a_val++;
@@ -171,6 +231,7 @@ public class CPU extends Thread {
 				break;
 			}
 			case SUB: {
+				if (profilingEnabled) { aluOps++; cycAlu += 1; cycTotal += 1; }
 				a_val = b_val - c_val;
 				if ((ir & ubit) != 0 && flagC) {
 					a_val--;
@@ -180,6 +241,7 @@ public class CPU extends Thread {
 				break;
 			}
 			case MUL: {
+				if (profilingEnabled) { mulOps++; cycMul += 4; cycTotal += 4; }
 				long tmp;
 				if ((ir & ubit) == 0) {
 					tmp = ((long) b_val) * ((long) c_val);
@@ -191,6 +253,7 @@ public class CPU extends Thread {
 				break;
 			}
 			case DIV: {
+				if (profilingEnabled) { otherOps++; cycOther += 4; cycTotal += 4; }
 				if (c_val <= 0) {
 					int[] q = illegal_div(b_val, c_val, (ir & ubit) != 0);
 					a_val = q[0];
@@ -211,21 +274,25 @@ public class CPU extends Thread {
 				break;
 			}
 			case FAD: {
+				if (profilingEnabled) { otherOps++; cycOther += 4; cycTotal += 4; }
 				Feature.FLOATING_POINT.use();
 				a_val = fp_add(b_val, c_val, (ir & ubit) != 0, (ir & vbit) != 0);
 				break;
 			}
 			case FSB: {
+				if (profilingEnabled) { otherOps++; cycOther += 4; cycTotal += 4; }
 				Feature.FLOATING_POINT.use();
 				a_val = fp_add(b_val, c_val ^ 0x80000000, (ir & ubit) != 0, (ir & vbit) != 0);
 				break;
 			}
 			case FML: {
+				if (profilingEnabled) { otherOps++; cycOther += 4; cycTotal += 4; }
 				Feature.FLOATING_POINT.use();
 				a_val = fp_mul(b_val, c_val);
 				break;
 			}
 			case FDV: {
+				if (profilingEnabled) { otherOps++; cycOther += 4; cycTotal += 4; }
 				Feature.FLOATING_POINT.use();
 				a_val = fp_div(b_val, c_val);
 				break;
@@ -233,9 +300,11 @@ public class CPU extends Thread {
 			default:
 				throw new IllegalStateException();
 			}
+			if (profilingEnabled) { instCount++; }
 			setRegister(a, a_val);
 		} else if ((ir & qbit) == 0) {
 			// Memory instructions
+			if (profilingEnabled) { ldstOps++; cycLdSt += 2; cycTotal += 2; instCount++; }
 			int a = (ir & 0x0F000000) >> 24;
 			int b = (ir & 0x00F00000) >> 20;
 			int off = ir & 0x000FFFFF;
@@ -294,6 +363,7 @@ public class CPU extends Thread {
 				throw new IllegalStateException();
 			}
 			if (t ^ (((ir >>> 24) & 8) != 0)) {
+				if (profilingEnabled) { branchOps++; branchTaken++; cycBranch += 2; cycTotal += 2; instCount++; }
 				if ((ir & vbit) != 0) {
 					setRegister(15, regPC * 4);
 				}
@@ -306,6 +376,8 @@ public class CPU extends Thread {
 						off = (off << 8) >> 8;
 					regPC = (regPC + off) % (largeAddressSpace ? Memory.LargeMemWords : Memory.MemWords);
 				}
+			} else if (profilingEnabled) {
+				branchOps++; branchNotTaken++; cycBranch += 1; cycTotal += 1; instCount++;
 			}
 			if ((ir & ubit) == 0 && (ir & vbit) == 0 && (ir & 0x30) != 0) {
 				int c = ir & 0x0000003F;
